@@ -1,27 +1,49 @@
 import sys
 import os
+from dotenv import load_dotenv
 
 # Ensure src is in the python path
 sys.path.append(os.path.join(os.getcwd(), "src"))
+
+# Load environment variables
+# Try loading from src/.env since that's where the user seems to have it
+load_dotenv(os.path.join(os.getcwd(), "src", ".env"))
+# Also try default root .env just in case
+load_dotenv()
 
 from src.intent_agent import IntentClassificationAgent
 from src.planner_agent import PlannerAgent
 from src.executor_agent import ExecutorAgent
 from src.verifier_agent import VerifierAgent
-from src.llm_service import MockLLMProvider
+from src.llm_service import MockLLMProvider, GeminiLLMProvider
 from src.tools import ToolService
 
 def main():
-    print("Initializing Agents (Intent, Planner, Executor, Verifier)...")
+    print("Initializing Agents...")
     
-    # Initialize dependencies
-    mock_llm = MockLLMProvider()
+    # Check for Gemini API Key
+    api_key = os.getenv("GEMINI_API_KEY")
+    llm_provider = None
+
+    if api_key:
+        print(" -> GEMINI_API_KEY found. Initializing Gemini LLM Provider...")
+        try:
+            llm_provider = GeminiLLMProvider(api_key=api_key)
+        except Exception as e:
+            print(f" -> Error initializing Gemini: {e}")
+            print(" -> Falling back to Mock LLM.")
+            llm_provider = MockLLMProvider()
+    else:
+        print(" -> GEMINI_API_KEY not found. Using Mock LLM.")
+        print("    (To use Gemini Flash, set GEMINI_API_KEY environment variable)")
+        llm_provider = MockLLMProvider()
+
     tools = ToolService()
     
-    intent_agent = IntentClassificationAgent(llm_provider=mock_llm)
-    planner_agent = PlannerAgent(llm_provider=mock_llm)
+    intent_agent = IntentClassificationAgent(llm_provider=llm_provider)
+    planner_agent = PlannerAgent(llm_provider=llm_provider)
     executor_agent = ExecutorAgent(tool_service=tools)
-    verifier_agent = VerifierAgent(llm_provider=mock_llm)
+    verifier_agent = VerifierAgent(llm_provider=llm_provider)
 
     # Scenarios to test
     scenarios = [
@@ -49,6 +71,7 @@ def main():
         classification = intent_agent.classify(user_input)
         intent = classification.get("intent", "OTHER")
         print(f"  -> Detected Intent: {intent}")
+        conversation_state["intent"] = intent
 
         # 3. Plan Generation
         plan_result = planner_agent.generate_plan(intent, user_input)
@@ -103,8 +126,8 @@ def main():
                       if result_3.get("updated_state"):
                          conversation_state.update(result_3["updated_state"])
 
-                      if result_3['action_taken'] != 'END_EXECUTION':
-                           process_step(result_3, plan, intent)
+                 if result_3['action_taken'] != 'END_EXECUTION':
+                       process_step(result_3, plan, intent)
         
         print("-" * 50)
 

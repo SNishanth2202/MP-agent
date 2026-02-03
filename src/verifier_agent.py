@@ -102,6 +102,15 @@ Output format (STRICT JSON only):
 
             data = json.loads(cleaned_response)
 
+            # Quota handling
+            if "error" in data and data["error"] == "LLM_QUOTA_EXCEEDED":
+                logger.warning("LLM Quota Exceeded detected in Verifier Agent.")
+                return {
+                    "decision": "REJECTED",
+                    "reason": "LLM quota exceeded during processing.",
+                    "final_message_to_user": "The service is temporarily unavailable due to high usage. Please try again in a few minutes."
+                }
+
             if "decision" not in data:
                  raise ValueError("Missing 'decision' field.")
             

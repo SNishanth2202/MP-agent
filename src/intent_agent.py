@@ -106,6 +106,11 @@ Output format (STRICT JSON only):
             
             data = json.loads(cleaned_response)
             
+            # Quota handling
+            if "error" in data and data["error"] == "LLM_QUOTA_EXCEEDED":
+                logger.warning("LLM Quota Exceeded detected in Intent Agent.")
+                return self._create_fallback_response("OTHER", 0.0, "LLM quota exceeded, intent could not be determined.")
+
             # Validation
             if "intent" not in data or "confidence" not in data:
                  raise ValueError("Missing required fields 'intent' or 'confidence'.")

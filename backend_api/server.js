@@ -1,96 +1,90 @@
 const express = require('express');
-const mongoose = require('mongoose');
 const bodyParser = require('body-parser');
-const Complaint = require('./models/Complaint');
+const connectDB = require('./config/db');
+const complaintController = require('./controllers/complaintController');
+const departmentController = require('./controllers/departmentController');
+const jurisdictionController = require('./controllers/jurisdictionController');
+
+// Models for Seeding
+const Department = require('./models/Department');
+const Jurisdiction = require('./models/Jurisdiction');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+// Connect to Database
+connectDB();
+
 // Middleware
 app.use(bodyParser.json());
 
-// MongoDB Connection (Mock or Local)
-// For demonstration, we'll try to connect to a local instance. 
-// If not available, the app might crash, but the code structure is correct.
-const MONGO_URI = 'mongodb://localhost:27017/mp_govt_complaints';
-
-mongoose.connect(MONGO_URI, {
-    useNewUrlParser: true,
-    useUnifiedTopology: true
-})
-    .then(() => console.log('Connected to MongoDB'))
-    .catch(err => console.error('MongoDB connection error:', err));
-
-// --- Helper to Generate Complaint ID ---
-function generateComplaintId() {
-    const timestamp = Date.now().toString().slice(-6);
-    const random = Math.floor(Math.random() * 1000).toString().padStart(3, '0');
-    return `CMP-${timestamp}${random}`;
-}
-
-// --- POST /complaints ---
-app.post('/complaints', async (req, res) => {
+// Seeder Function
+const seedData = async () => {
     try {
-        const {
-            citizen_name,
-            mobile_number,
-            department,
-            complaint_category,
-            description,
-            location
-        } = req.body;
-
-        // Basic Validation
-        if (!citizen_name || !mobile_number || !department || !description || !location) {
-            return res.status(400).json({ error: 'Missing required fields' });
+        const deptCount = await Department.countDocuments();
+        if (deptCount === 0) {
+            await Department.insertMany([
+                { name: "Water Supply" },
+                { name: "Electricity" },
+                { name: "Roads" },
+                { name: "Sanitation" },
+                { name: "Municipal Corporation" }
+            ]);
+            console.log("Departments Seeded");
         }
 
-        const complaint_id = generateComplaintId();
+        const jurisCount = await Jurisdiction.countDocuments();
+        if (jurisCount === 0) {
+            await Jurisdiction.insertMany([
+                { pincode: "452001", zone: "Indore West", office_code: "MP-IND-01" },
+                { pincode: "452010", zone: "Indore East", office_code: "MP-IND-02" },
+                { pincode: "462001", zone: "Bhopal Central", office_code: "MP-BHP-05" },
+                { pincode: "462003", zone: "Bhopal North", office_code: "MP-BHP-07" },
+                { pincode: "474001", zone: "Gwalior City", office_code: "MP-GWL-03" },
+                { pincode: "482001", zone: "Jabalpur Main", office_code: "MP-JBP-01" }
+            ]);
+            console.log("Jurisdictions Seeded");
+        }
 
-        const newComplaint = new Complaint({
-            complaint_id,
-            citizen_name,
-            mobile_number,
-            department,
-            complaint_category,
-            description,
-            location
-        });
-
-        await newComplaint.save();
-
-        res.status(201).json({
-            complaint_id: newComplaint.complaint_id,
-            status: newComplaint.status,
-            created_at: newComplaint.created_at
-        });
-
-    } catch (error) {
-        console.error('Error registering complaint:', error);
-        res.status(500).json({ error: 'Internal Server Error' });
+    } catch (err) {
+        console.error("Seeding Error:", err);
     }
-});
+};
+
+// Seed on startup (non-blocking)
+seedData();
+
+/**
+ * GET /departments
+ * Get list of departments
+ */
+app.get('/departments', departmentController.getDepartments);
+
+/**
+ * GET /jurisdiction
+ * Get jurisdiction details by pincode
+ */
+app.get('/jurisdiction', jurisdictionController.getJurisdiction);
+
+/**
+ * POST /complaints
+ * Register a new complaint
+ */
+app.post('/complaints', complaintController.registerComplaint);
+
+/**
+ * GET /complaints/:complaint_id
+ * Get complaint status and details
+ */
+app.get('/complaints/:complaint_id', complaintController.getComplaintStatus);
+
+/**
+ * PATCH /complaints/:complaint_id/status
+ * Update complaint status
+ */
+app.patch('/complaints/:complaint_id/status', complaintController.updateComplaintStatus);
 
 // Start Server
 app.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
 });
-
-/*
-EXAMPLE CURL REQUEST:
-
-curl -X POST http://localhost:3000/complaints \
-  -H "Content-Type: application/json" \
-  -d '{
-    "citizen_name": "Ravi Kumar",
-    "mobile_number": "9876543210",
-    "department": "Water",
-    "complaint_category": "Leakage",
-    "description": "Pipe burst in heavy rain",
-    "location": {
-      "district": "Bhopal",
-      "ward": "12",
-      "pincode": "462001"
-    }
-  }'
-*/

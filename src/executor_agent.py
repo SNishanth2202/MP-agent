@@ -32,6 +32,10 @@ class ExecutorAgent:
 
         # Find the first uncompleted step
         current_step_index = conversation_state.get("current_step_index", 0)
+        if conversation_state.get("awaiting_user_input") and conversation_state.get("last_user_input"):
+            conversation_state["current_step_index"] = current_step_index + 1
+            conversation_state["awaiting_user_input"] = False
+            current_step_index = conversation_state["current_step_index"]
         
         if current_step_index >= len(plan):
             return {
@@ -49,72 +53,39 @@ class ExecutorAgent:
         # --- EXECUTION LOGIC ---
         
         if step_action == "ASK_USER":
-            # If we already have the input in state for this step, move next
-            # (Simple heuristic: checking if we have 'last_user_input' and it wasn't consumed yet)
-            
-            # For this simple agent, "ASK_USER" returns a state asking for input.
-            # Next time we come back, we assume the input is provided in 'last_user_input'.
-            
+            # Ask for input and wait. Do not advance until user responds.
             return {
                 "status": "IN_PROGRESS",
                 "current_step": current_step['step_id'],
                 "action_taken": "ASK_USER",
                 "message_to_user": f"Please provide: {step_desc}",
-                "updated_state": {"current_step_index": current_step_index + 1} # Move past ASK, effectively waiting for response
+                "updated_state": {"awaiting_user_input": True}
             }
 
-        elif step_action == "VALIDATE_INPUT":
-            user_input = conversation_state.get("last_user_input", "")
-            result = self.tools.validate_input(user_input)
-            
-            if result.get("valid"):
+        elif step_action == "CALL_TOOL":
+            tool_result, message = self._execute_tool_step(plan, current_step_index, conversation_state)
+            if tool_result is None:
                 return {
-                    "status": "IN_PROGRESS",
-                    "current_step": current_step['step_id'],
-                    "action_taken": "VALIDATE_INPUT",
-                    "tool_result": result,
-                    "updated_state": {"current_step_index": current_step_index + 1, "validated_data": user_input}
-                }
-            else:
-                 # Validation failed, go back/stay on input? For simplicity, ask again.
-                 return {
                     "status": "ERROR",
                     "current_step": current_step['step_id'],
-                    "message_to_user": f"Invalid input: {result.get('error')}. Please try again.",
-                    "action_taken": "VALIDATE_INPUT_FAILED"
-                 }
-
-        elif step_action == "SUBMIT_COMPLAINT":
-            data = conversation_state.get("validated_data", "Unknown complaint")
-            result = self.tools.submit_complaint({"text": data})
-            
+                    "message_to_user": message,
+                    "action_taken": "CALL_TOOL_FAILED"
+                }
             return {
                 "status": "COMPLETED",
                 "current_step": current_step['step_id'],
-                "action_taken": "SUBMIT_COMPLAINT",
-                "tool_result": result,
-                "message_to_user": f"Complaint filed! ID: {result.get('complaint_id')}",
-                "updated_state": {"current_step_index": current_step_index + 1}
+                "action_taken": "CALL_TOOL",
+                "tool_result": tool_result,
+                "message_to_user": message,
+                "updated_state": {"current_step_index": current_step_index + 1, "awaiting_user_input": False}
             }
-
-        elif step_action == "QUERY_DB":
-            query_id = conversation_state.get("last_user_input", "")
-            result = self.tools.query_db(query_id)
             
+        elif step_action == "END_EXECUTION":
             return {
                 "status": "COMPLETED",
-                "current_step": current_step['step_id'],
-                "action_taken": "QUERY_DB",
-                "tool_result": result,
-                "message_to_user": f"Status: {result.get('status')}. Stage: {result.get('current_stage', 'N/A')}",
-                "updated_state": {"current_step_index": current_step_index + 1}
-            }
-            
-        elif step_action == "ASK_CLARIFICATION":
-             return {
-                "status": "COMPLETED", # Or wait for input
-                "action_taken": "ASK_CLARIFICATION",
-                "message_to_user": "Could you please clarify what you mean?",
+                "current_step": current_step.get("step_id"),
+                "action_taken": "END_EXECUTION",
+                "message_to_user": "All steps completed.",
                 "updated_state": {"current_step_index": current_step_index + 1}
             }
 
@@ -124,3 +95,43 @@ class ExecutorAgent:
                 "message_to_user": f"Unknown action: {step_action}",
                 "action_taken": "ERROR"
             }
+
+    def _execute_tool_step(
+        self,
+        plan: List[Dict],
+        current_step_index: int,
+        conversation_state: Dict
+    ) -> (Dict[str, Any], str):
+        """
+        Execute a tool step based on the current intent inferred from the plan.
+        """
+        intent = conversation_state.get("intent")
+        if not intent:
+            intent = self._infer_intent_from_plan(plan)
+
+        if intent == "FILE_COMPLAINT":
+            user_input = conversation_state.get("last_user_input", "")
+            validation = self.tools.validate_input(user_input)
+            if not validation.get("valid"):
+                return None, f"Invalid input: {validation.get('error')}. Please try again."
+            result = self.tools.submit_complaint({"text": user_input})
+            return result, f"Complaint filed! ID: {result.get('complaint_id')}"
+
+        if intent == "CHECK_COMPLAINT_STATUS":
+            query_id = conversation_state.get("last_user_input", "")
+            result = self.tools.query_db(query_id)
+            return result, f"Status: {result.get('status')}. Stage: {result.get('current_stage', 'N/A')}"
+
+        return None, "Unable to determine which tool to call for this step."
+
+    @staticmethod
+    def _infer_intent_from_plan(plan: List[Dict]) -> str:
+        if not plan:
+            return ""
+        # Simple heuristic using plan descriptions
+        text = " ".join([step.get("description", "") for step in plan]).lower()
+        if "complaint" in text and "status" in text:
+            return "CHECK_COMPLAINT_STATUS"
+        if "complaint" in text:
+            return "FILE_COMPLAINT"
+        return ""
